@@ -71,6 +71,7 @@ h2{font-family:var(--disp);font-size:19px;margin:0 0 12px}
 .thumb img{display:block;width:100%;max-height:300px;object-fit:contain}
 .thumb .tools{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
 .thumb .tools button{background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:9px;padding:7px 10px;font-size:14px;cursor:pointer}
+.busy{opacity:.5;pointer-events:none}
 .tools2{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 12px}.tools2 button{flex:1 1 auto;border:1.5px solid var(--line);background:var(--panel);border-radius:10px;padding:9px 8px;font-size:14px;font-weight:600;cursor:pointer;color:var(--ink)}
 .thumb .badge{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.62);color:#fff;font-size:12.5px;padding:4px 9px;border-radius:99px}
 .zs-st{position:relative;margin:0 auto 12px;touch-action:none;user-select:none;background:#111;border-radius:10px;overflow:hidden}
@@ -108,7 +109,7 @@ code{font-size:13px;background:var(--bg);padding:1px 5px;border-radius:5px;word-
 <body>
 <div id="app"></div>
 <input type="file" id="pick" accept="image/*" class="hidden">
-<script id="app-meta" type="application/json">{"version":"1.1","date":"2026-11-12"}</script>
+<script id="app-meta" type="application/json">{"version":"1.2","date":"2026-12-03"}</script>
 <script>
 /* ===================== Minimaler PDF-Generator (Helvetica, WinAnsi) ===================== */
 const WH=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,761,556,556,222,556,333,1000,556,556,333,1000,667,333,1000,556,611,556,556,222,222,333,333,350,556,1000,333,1000,500,333,944,556,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500];
@@ -354,16 +355,42 @@ let stream=null,torch=false;
 async function kameraStart(){
   const v=$('#vid');if(!v)return;
   if(DEMO||!navigator.mediaDevices?.getUserMedia){camFehler(DEMO?'In der Vorschau gibt es keine Kamera.':'Dieser Browser erlaubt keine Live-Kamera.');return}
-  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1920}},audio:false});v.srcObject=stream;await v.play().catch(()=>{});
-    const tr=stream.getVideoTracks()[0];const caps=tr.getCapabilities?.()||{};$('#torch').classList.toggle('hidden',!caps.torch)}
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:3072}},audio:false});v.srcObject=stream;await v.play().catch(()=>{});
+    const tr=stream.getVideoTracks()[0];const caps=tr.getCapabilities?.()||{};
+    if((caps.focusMode||[]).includes('continuous'))tr.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});$('#torch').classList.toggle('hidden',!caps.torch)}
   catch(e){camFehler(e.name==='NotAllowedError'?'Der Kamerazugriff ist nicht erlaubt.':'Kamera nicht verfügbar ('+e.message+').')}
 }
 function kameraStop(){stream&&stream.getTracks().forEach(t=>t.stop());stream=null;torch=false}
 function camFehler(t){const e=$('#camerr');if(!e)return;$('#vid').classList.add('hidden');$('.frame')?.classList.add('hidden');$('#cam .hint')?.classList.add('hidden');$('#shot').classList.add('hidden');e.classList.remove('hidden');$('#camerrt').textContent=t}
 async function torchToggle(){const tr=stream?.getVideoTracks()[0];if(!tr)return;torch=!torch;try{await tr.applyConstraints({advanced:[{torch}]});$('#torch').classList.toggle('on',torch)}catch(e){toast('Licht nicht verfügbar')}}
+function schaerfe(c){ // Kantenstärke in der Bildmitte (höher = schärfer)
+  const s=Math.min(1,480/Math.max(c.width,c.height)),w=Math.max(8,Math.round(c.width*s)),h=Math.max(8,Math.round(c.height*s));
+  const t=document.createElement('canvas');t.width=w;t.height=h;const x=t.getContext('2d',{willReadFrequently:true});x.drawImage(c,0,0,w,h);
+  const a=x.getImageData(0,0,w,h).data,g=i=>a[i*4]*.3+a[i*4+1]*.59+a[i*4+2]*.11;let sum=0,n=0;
+  for(let y=Math.round(h*.2);y<h*.8;y++)for(let xx=Math.round(w*.2);xx<w*.8;xx++){const i=y*w+xx,l=4*g(i)-g(i-1)-g(i+1)-g(i-w)-g(i+w);sum+=l*l;n++}
+  return n?sum/n:0;
+}
+function videoBild(v){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return c}
+let nimmtAuf=false;
 async function aufnehmen(){
-  const v=$('#vid');if(!v||!v.videoWidth)return;
-  const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
+  const v=$('#vid');if(!v||!v.videoWidth||nimmtAuf)return;nimmtAuf=true;
+  const btn=$('#shot');btn&&btn.classList.add('busy');const hint=$('#cam .hint');const alt=hint?hint.textContent:'';if(hint)hint.textContent='Stillhalten – wird scharf gestellt …';
+  let c=null;const tr=stream?.getVideoTracks()[0];
+  try{ // 1. Wahl: Foto in voller Kameraauflösung (schärfer als ein Videobild)
+    if(tr&&window.ImageCapture){const ic=new ImageCapture(tr);let opt={};
+      try{const pc=await ic.getPhotoCapabilities();if(pc?.imageWidth?.max)opt={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
+      try{await tr.applyConstraints({advanced:[{focusMode:'single-shot'}]})}catch(e){}
+      const blob=await Promise.race([ic.takePhoto(opt),new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),6000))]);
+      let bmp;try{bmp=await createImageBitmap(blob,{imageOrientation:'from-image'})}catch(e){bmp=await createImageBitmap(blob)}
+      c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);
+      if((v.videoHeight>v.videoWidth)!==(c.height>c.width))c=drehen(c,90); // gleiche Ausrichtung wie die Vorschau
+      if(c.width*c.height<v.videoWidth*v.videoHeight)c=null;
+    }
+  }catch(e){c=null}
+  if(!c){ // 2. Wahl: das schärfste von 5 Videobildern
+    let best=null,bs=-1;for(let i=0;i<5;i++){const f=videoBild(v),s=schaerfe(f);if(s>bs){bs=s;best=f}await new Promise(r=>setTimeout(r,120))}c=best;
+  }
+  if(hint)hint.textContent=alt;btn&&btn.classList.remove('busy');nimmtAuf=false;
   kameraStop();await bildUebernehmen(c);
 }
 async function dateiGewaehlt(file){
@@ -473,6 +500,12 @@ function scanLook(src){
   const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0);
   const d=x.getImageData(0,0,w,h),a=d.data,l=new Uint8Array(w*h);
   for(let i=0,j=0;j<l.length;i+=4,j++)l[j]=(a[i]*77+a[i+1]*150+a[i+2]*29)>>8;
+  { // Schrift nachschärfen: Unscharf-Maskierung (Bild + 1.1 × (Bild − weichgezeichnet))
+    const t=new Float32Array(w*h),u=new Float32Array(w*h);
+    for(let y=0;y<h;y++){const o=y*w;for(let xx=0;xx<w;xx++){const x0=xx>0?xx-1:xx,x1=xx<w-1?xx+1:xx;t[o+xx]=(l[o+x0]+l[o+xx]+l[o+x1])/3}}
+    for(let y=0;y<h;y++){const y0=(y>0?y-1:y)*w,y1=(y<h-1?y+1:y)*w,o=y*w;for(let xx=0;xx<w;xx++)u[o+xx]=(t[y0+xx]+t[o+xx]+t[y1+xx])/3}
+    for(let j=0;j<l.length;j++){const v=l[j]+1.1*(l[j]-u[j]);l[j]=v<0?0:v>255?255:v}
+  }
   const bg=new Float32Array(gw*gh),buf=[];
   for(let gy=0;gy<gh;gy++)for(let gx=0;gx<gw;gx++){buf.length=0;const ye=Math.min(h,(gy+1)*cs),xe=Math.min(w,(gx+1)*cs);
     for(let yy=gy*cs;yy<ye;yy+=2)for(let xx=gx*cs;xx<xe;xx+=2)buf.push(l[yy*w+xx]);
@@ -490,7 +523,7 @@ function drehen(src,rot){const r=((rot%360)+360)%360;if(!r)return src;const c=do
 // Mehrere Teile eines langen Belegs untereinander zusammensetzen
 function zusammensetzen(bilder){
   if(bilder.length===1)return bilder[0];
-  const W=Math.max(300,Math.min(1600,bilder[0].width));const hs=bilder.map(b=>Math.round(b.height*W/b.width));
+  const W=Math.max(300,Math.min(2000,bilder[0].width));const hs=bilder.map(b=>Math.round(b.height*W/b.width));
   const c=document.createElement('canvas');c.width=W;c.height=hs.reduce((s,v)=>s+v,0);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
   let y=0;bilder.forEach((b,i)=>{x.drawImage(b,0,y,W,hs[i]);y+=hs[i]});return c;
 }
@@ -570,12 +603,12 @@ function belegPdf(d,jpgBin,w,hh){
   const meta=btoa(unescape(encodeURIComponent(JSON.stringify({v:1,...d,erfasst:new Date().toISOString(),app:'re rec '+VERSION}))));
   return pdf.output('%RE-REC-DATA '+meta);
 }
-async function canvasJpeg(c){const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.82));const u=new Uint8Array(await b.arrayBuffer());let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return s}
+async function canvasJpeg(c){const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.9));const u=new Uint8Array(await b.arrayBuffer());let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return s}
 
 /* ---------- Speichern, Warteschlange, Hochladen ---------- */
 async function speichern(){
   const d={...akt.daten,betrag:+(+String(akt.daten.betrag).replace(',','.')).toFixed(2),mwst:akt.daten.mwst===''?'':+(+String(akt.daten.mwst).replace(',','.')).toFixed(2)};
-  const k=Math.min(1,1400/akt.canvas.width,Math.sqrt(8e6/(akt.canvas.width*akt.canvas.height)));
+  const k=Math.min(1,2000/akt.canvas.width,Math.sqrt(12e6/(akt.canvas.width*akt.canvas.height)));
   const c=skaliere(akt.canvas,Math.max(akt.canvas.width,akt.canvas.height)*k,0);const bin=await canvasJpeg(c);
   const bytes=belegPdf(d,bin,c.width,c.height);
   const name=`${d.datum}_${slug(d.text)}_${d.betrag.toFixed(2)}_${d.id.slice(-4)}.pdf`;
